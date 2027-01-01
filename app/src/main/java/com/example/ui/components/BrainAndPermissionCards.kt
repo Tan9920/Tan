@@ -148,7 +148,7 @@ fun BrainUpdateCard(
             ) {
                 Icon(Icons.Filled.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.size(6.dp))
-                Text("Dán văn bản JSON", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("Dán JSON", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
 
             OutlinedButton(
@@ -162,7 +162,7 @@ fun BrainUpdateCard(
             ) {
                 Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.size(6.dp))
-                Text("Chọn file .json", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("Chọn file", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
 
@@ -223,7 +223,7 @@ fun BrainJsonInputDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Hỗ trợ weights8, nnAlpha (0..0.5), nnMean, nnStd, nnYMean, nnYStd, nnB1, nnW2, nnB2, nnW1, boardRect, dragMs, delayNormalMs, delayClearMs, brainVersion.",
+                    text = "Hỗ trợ weights8, nnAlpha (0..0.5), nnMean, nnStd, nnYMean, nnYStd, nnB1, nnW2, nnB2, nnW1, boardRect, dragMs, delayNormalMs, delayClearMs, dragXGain, dragXOffset, dragYGain, dragHCoef, dragYLiftCells, brainVersion.",
                     style = MaterialTheme.typography.bodySmall,
                     color = colorScheme.onSurfaceVariant,
                 )
