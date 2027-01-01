@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">BlockSolver V32</string>
+    <string name="capture_notification_channel_name">Quét màn hình RAM</string>
+    <string name="capture_notification_channel_desc">Thông báo điều khiển phiên phân tích bàn cờ bằng MediaProjection</string>
+    <string name="capture_notification_title">BlockSolver V32 đang phân tích</string>
+    <string name="action_toggle_bot_start">BOT: CHẠY</string>
+    <string name="action_toggle_bot_pause">BOT: TẠM DỪNG</string>
+    <string name="action_toggle_bot_stop">BOT: TẮT</string>
+    <string name="action_stop_capture">Dừng quét</string>
+    <string name="accessibility_service_description">Tự động kéo thả khối trên bàn cờ Block Blast khi nút nổi ở trạng thái BOT: CHẠY và có khóa an toàn tự dừng khi rời game hoặc tắt màn hình.</string>
+</resources>

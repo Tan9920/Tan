@@ -1,0 +1,6 @@
+{
+  "name": "BlockSolver V32",
+  "description": "Trợ lý phân tích bàn cờ Block Blast tích hợp BotBrainV32 thuần Kotlin, VisionEngine đọc khung hình RAM qua MediaProjection và mô phỏng tự chơi trực tiếp.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
