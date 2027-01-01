@@ -62,11 +62,75 @@ class BlockBlastAccessibilityService : AccessibilityService() {
         }
     }
 
+    /**
+     * Checks whether the target game (Block Blast) is currently the active root window
+     * or visible behind a floating/PiP overlay. Prevents PiP video, volume bar, SystemUI,
+     * or our own overlay pill from permanently locking the bot in PAUSED state.
+     */
+    fun refreshForegroundPackageNow(): String? {
+        val snap = GuardStateHolder.snapshot.value
+        // 1. Check root active window first
+        val rootPkg = try {
+            rootInActiveWindow?.packageName?.toString()?.trim().orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+        if (rootPkg.isNotEmpty() && BotPreferences.isAllowedTargetPackage(rootPkg, snap.customTargetPackage, packageName)) {
+            GuardStateHolder.updateForegroundPackage(rootPkg)
+            return rootPkg
+        }
+        // 2. Also scan visible application windows (handles PiP video / floating overlay on top of game)
+        try {
+            val winList = windows
+            if (!winList.isNullOrEmpty()) {
+                for (w in winList) {
+                    val pkg = w.root?.packageName?.toString()?.trim().orEmpty()
+                    if (pkg.isNotEmpty() && BotPreferences.isAllowedTargetPackage(pkg, snap.customTargetPackage, packageName)) {
+                        GuardStateHolder.updateForegroundPackage(pkg)
+                        return pkg
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return if (rootPkg.isNotEmpty()) {
+            GuardStateHolder.updateForegroundPackage(rootPkg)
+            rootPkg
+        } else {
+            null
+        }
+    }
+
+    private fun isIgnoredOverlayEvent(pkg: String): Boolean {
+        if (pkg == packageName) return true
+        val lower = pkg.lowercase()
+        return lower == "com.android.systemui" ||
+            lower.contains("inputmethod") ||
+            lower.contains("keyboard") ||
+            lower.contains("coloros.floatassistant") ||
+            lower.contains("oplus.floatassistant") ||
+            lower.contains("coloros.smartsidebar") ||
+            lower.contains("oplus.smartsidebar")
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            val pkg = event.packageName?.toString()
-            if (!pkg.isNullOrBlank()) {
+            val pkg = event.packageName?.toString()?.trim().orEmpty()
+            if (pkg.isEmpty()) return
+            val snap = GuardStateHolder.snapshot.value
+            if (BotPreferences.isAllowedTargetPackage(pkg, snap.customTargetPackage, packageName)) {
+                GuardStateHolder.updateForegroundPackage(pkg)
+                return
+            }
+            // Ignore transient overlays/our own pill when game is still active underneath
+            if (isIgnoredOverlayEvent(pkg)) {
+                refreshForegroundPackageNow()
+                return
+            }
+            // For PiP/other windows: double-check if Block Blast is still visible underneath
+            val resolved = refreshForegroundPackageNow()
+            if (resolved == null) {
                 GuardStateHolder.updateForegroundPackage(pkg)
             }
         }
@@ -112,7 +176,11 @@ class BlockBlastAccessibilityService : AccessibilityService() {
         durationMs: Long,
         onComplete: (Boolean) -> Unit,
     ): Boolean {
-        val snap = GuardStateHolder.snapshot.value
+        var snap = GuardStateHolder.snapshot.value
+        if (snap.isScreenOn && !snap.isGameInForeground) {
+            refreshForegroundPackageNow()
+            snap = GuardStateHolder.snapshot.value
+        }
         if (!snap.isScreenOn || !snap.isGameInForeground) {
             GuardStateHolder.requestAutoPause(
                 if (!snap.isScreenOn) "Màn hình đã tắt • Tự động tạm dừng"
