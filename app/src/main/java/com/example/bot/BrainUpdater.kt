@@ -58,6 +58,11 @@ object BrainUpdater {
         var newDragMs: Long? = null
         var newDelayNormalMs: Long? = null
         var newDelayClearMs: Long? = null
+        var newDragXGain: Float? = null
+        var newDragXOffset: Float? = null
+        var newDragYGain: Float? = null
+        var newDragHCoef: Float? = null
+        var newDragYLiftCells: Float? = null
 
         // 1. brainVersion
         val verKey = listOf("brainVersion", "version", "name").firstOrNull { root.has(it) && !root.isNull(it) }
@@ -239,6 +244,23 @@ object BrainUpdater {
             skipped.add("delayClearMs")
         }
 
+        // 14. Optional OPPO Reno5 drag calibration parameters
+        firstFiniteDouble(root, "dragXGain")?.toFloat()?.let { v ->
+            if (v in 0.90f..1.90f) { newDragXGain = v; updated.add("dragXGain") } else skipped.add("dragXGain")
+        }
+        firstFiniteDouble(root, "dragXOffset")?.toFloat()?.let { v ->
+            if (v in -1.0f..1.0f) { newDragXOffset = v; updated.add("dragXOffset") } else skipped.add("dragXOffset")
+        }
+        firstFiniteDouble(root, "dragYGain")?.toFloat()?.let { v ->
+            if (v in 0.75f..1.45f) { newDragYGain = v; updated.add("dragYGain") } else skipped.add("dragYGain")
+        }
+        firstFiniteDouble(root, "dragHCoef")?.toFloat()?.let { v ->
+            if (v in -0.80f..0.80f) { newDragHCoef = v; updated.add("dragHCoef") } else skipped.add("dragHCoef")
+        }
+        firstFiniteDouble(root, "dragYLiftCells")?.toFloat()?.let { v ->
+            if (v in 1.20f..5.20f) { newDragYLiftCells = v; updated.add("dragYLiftCells") } else skipped.add("dragYLiftCells")
+        }
+
         if (updated.isEmpty()) {
             return BrainUpdateResult.Failure(
                 if (skipped.isNotEmpty()) {
@@ -269,6 +291,11 @@ object BrainUpdater {
             newDragMs?.let { BotBrainV32.dragMs = it }
             newDelayNormalMs?.let { BotBrainV32.delayNormalMs = it }
             newDelayClearMs?.let { BotBrainV32.delayClearMs = it }
+            newDragXGain?.let { BotBrainV32.dragXGain = it }
+            newDragXOffset?.let { BotBrainV32.dragXOffset = it }
+            newDragYGain?.let { BotBrainV32.dragYGain = it }
+            newDragHCoef?.let { BotBrainV32.dragHCoef = it }
+            newDragYLiftCells?.let { BotBrainV32.dragYLiftCells = it }
         }
 
         return BrainUpdateResult.Success(

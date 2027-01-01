@@ -497,6 +497,11 @@ class BotController(
                 lastSolveMs = solveMs,
                 lastNeuralScore = livePlan?.score ?: cur.lastNeuralScore,
                 isLiveFrameSynced = true,
+                statusMessage = if (cur.statusMessage.contains("Chưa cấp quyền MediaProjection")) {
+                    "Đang đồng bộ khung hình thật từ MediaProjection"
+                } else {
+                    cur.statusMessage
+                },
             )
         } else {
             _state.value = cur.copy(
@@ -678,20 +683,34 @@ class BotController(
                 val targetRowCenter = step.row + (piece.h - 1) * 0.5f
                 val targetColCenter = step.col + (piece.w - 1) * 0.5f
                 val rect = VisionEngine.activeBoardRect
-                val (endX, endY) = VisionEngine.boardCellCenter(
+                val bW = (rect.right - rect.left) * frame.screenWidth
+                val bH = (rect.bottom - rect.top) * frame.screenHeight
+                val cellW = bW / 8f
+                val cellH = bH / 8f
+                val (c0x, c0y) = VisionEngine.boardCellCenter(
                     row = 0,
                     col = 0,
                     screenWidth = frame.screenWidth,
                     screenHeight = frame.screenHeight,
                     boardRect = rect,
-                ).let { (c0x, c0y) ->
-                    val bW = (rect.right - rect.left) * frame.screenWidth
-                    val bH = (rect.bottom - rect.top) * frame.screenHeight
-                    val cellW = bW / 8f
-                    val cellH = bH / 8f
-                    (c0x + targetColCenter * cellW) to (c0y + targetRowCenter * cellH)
-                }
+                )
+                val targetCenterX = c0x + targetColCenter * cellW
+                val targetCenterY = c0y + targetRowCenter * cellH
+                val (endX, endY) = BotBrainV32.predictFingerEnd(
+                    screenWidth = frame.screenWidth,
+                    screenHeight = frame.screenHeight,
+                    cellW = cellW,
+                    cellH = cellH,
+                    startX = piece.centerX,
+                    startY = piece.centerY,
+                    targetCenterX = targetCenterX,
+                    targetCenterY = targetCenterY,
+                    pieceH = piece.h,
+                )
 
+                _state.value = _state.value.copy(
+                    statusMessage = "r=${step.row},c=${step.col} (${piece.centerX.toInt()},${piece.centerY.toInt()})→(${endX.toInt()},${endY.toInt()})",
+                )
                 val completed = awaitGesture(
                     service = liveAcc,
                     startX = piece.centerX,
