@@ -37,8 +37,8 @@ data class BestPlan(
 )
 
 object BotBrainV32 {
-    const val VERSION = "v32.0 CHAMPION (Kotlin)"
-    const val DEFAULT_VERSION_LABEL = "v32.0 CHAMPION"
+    const val VERSION = "v33.0 PRO-SHIELD (Kotlin CRN-MC)"
+    const val DEFAULT_VERSION_LABEL = "v33.0 PRO-SHIELD"
     const val NN_ALPHA = 0.15
 
     // Immutable baseline v32.0 CHAMPION defaults (preserved intact for instant reset)
@@ -106,6 +106,35 @@ object BotBrainV32 {
     @Volatile var delayNormalMs: Long = 160L
     @Volatile var delayClearMs: Long = 360L
 
+    /** OPPO Reno5 (1080x2400) drag-lift inverse calibration priors from Termux v32.0. */
+    @Volatile var dragXGain: Float = 1.382f
+    @Volatile var dragXOffset: Float = 0.021f
+    @Volatile var dragYGain: Float = 1.167f
+    @Volatile var dragHCoef: Float = 0.041f
+    @Volatile var dragYLiftCells: Float = 3.100f
+
+    fun predictFingerEnd(
+        screenWidth: Int,
+        screenHeight: Int,
+        cellW: Float,
+        cellH: Float,
+        startX: Float,
+        startY: Float,
+        targetCenterX: Float,
+        targetCenterY: Float,
+        pieceH: Int,
+        xNudgeCells: Float = 0f,
+        yNudgeCells: Float = 0f,
+    ): Pair<Float, Float> {
+        val wantAdx = (targetCenterX - startX) / cellW
+        val wantAdy = (targetCenterY - startY) / cellH
+        val fdx = (wantAdx - dragXOffset) / dragXGain
+        val fdy = (wantAdy - dragHCoef * pieceH + dragYLiftCells) / dragYGain
+        val endX = (startX + (fdx + xNudgeCells) * cellW).coerceIn(10f, (screenWidth - 10).toFloat())
+        val endY = (startY + (fdy + yNudgeCells) * cellH).coerceIn(10f, (screenHeight - 10).toFloat())
+        return endX to endY
+    }
+
     /**
      * Immediately restores all weights, MLP matrices, timings, coordinates, and version label
      * back to the built-in v32.0 CHAMPION defaults.
@@ -127,6 +156,11 @@ object BotBrainV32 {
         dragMs = 110L
         delayNormalMs = 160L
         delayClearMs = 360L
+        dragXGain = 1.382f
+        dragXOffset = 0.021f
+        dragYGain = 1.167f
+        dragHCoef = 0.041f
+        dragYLiftCells = 3.100f
     }
 
     private val PERMS_3 = arrayOf(
@@ -344,58 +378,365 @@ object BotBrainV32 {
         return out * yStd + yMean
     }
 
+    // Canonical 27 shapes matching Termux C v32.0 MC_POOL_META exactly
+    private val MC_SHAPES_MASK = longArrayOf(
+        0x03L, 0x0101L, 0x07L, 0x010101L, 0x0303L,
+        0x0FL, 0x01010101L, 0x1FL, 0x0101010101L, 0x0707L,
+        0x030303L, 0x070707L, 0x01L,
+        0x0301L, 0x0302L, 0x0103L, 0x0203L,
+        0x070101L, 0x070404L, 0x010107L, 0x040407L,
+        0x0702L, 0x0207L, 0x010301L, 0x020302L,
+        0x0306L, 0x0603L
+    )
+    private val MC_SHAPES_H = intArrayOf(
+        1,2,1,3,2, 1,4,1,5,2, 3,3,1, 2,2,2,2, 3,3,3,3, 2,2,3,3, 2,2
+    )
+    private val MC_SHAPES_W = intArrayOf(
+        2,1,3,1,2, 4,1,5,1,3, 2,3,1, 2,2,2,2, 3,3,3,3, 3,3,2,2, 3,3
+    )
+    private val MC_CDF: DoubleArray = run {
+        val w = doubleArrayOf(
+            2.0,2.0,2.0,2.0,2.0, 1.0,1.0,1.0,1.0,1.0,
+            1.0,1.0,1.0, 1.0,1.0,1.0,1.0, 1.0,1.0,1.0,1.0,
+            1.0,1.0,1.0,1.0, 1.0,1.0
+        )
+        val sum = w.sum()
+        var acc = 0.0
+        DoubleArray(w.size) { i -> acc += w[i] / sum; if (i == w.lastIndex) 1.0 else acc }
+    }
+
+    private fun xorshift32(state: IntArray): Int {
+        var x = state[0]
+        if (x == 0) x = 0x9E3779B9.toInt()
+        x = x xor (x shl 13)
+        x = x xor (x ushr 17)
+        x = x xor (x shl 5)
+        state[0] = x
+        return x
+    }
+
+    private fun sampleShapeCdf(r: Int): Int {
+        val u = ((r and 0xFFFFFF).toDouble()) / 16777216.0
+        var lo = 0
+        var hi = MC_CDF.lastIndex
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (MC_CDF[mid] < u) lo = mid + 1 else hi = mid
+        }
+        return lo
+    }
+
+    private fun mcBestPlace(board: Long, shapeIdx: Int, wantClear: Boolean): LongArray? {
+        val shMask = MC_SHAPES_MASK[shapeIdx]
+        val shH = MC_SHAPES_H[shapeIdx]
+        val shW = MC_SHAPES_W[shapeIdx]
+        var found = false
+        var bestSc = -1e18
+        var bestNb = board
+        var bestClr = 0L
+        for (r in 0..(8 - shH)) {
+            val rm = shMask shl (r * 8)
+            for (c in 0..(8 - shW)) {
+                val pm = rm shl c
+                if ((board and pm) == 0L) {
+                    val res = placeAndClear(board, pm)
+                    val nb = res[0]
+                    val clr = res[1]
+                    var sc = clr.toDouble() * (if (wantClear) 115.0 else 32.0) -
+                        java.lang.Long.bitCount(nb).toDouble() * 1.90
+                    val hTr = java.lang.Long.bitCount((nb xor (nb ushr 1)) and NOT_RIGHT)
+                    val vTr = java.lang.Long.bitCount(nb xor (nb ushr 8))
+                    sc -= (hTr + vTr).toDouble() * 0.48
+                    if (wantClear && clr == 0L) {
+                        for (i in 0 until 8) {
+                            if (java.lang.Long.bitCount(nb and ROW_MASKS[i]) == 7) sc += 9.0
+                            if (java.lang.Long.bitCount(nb and COL_MASKS[i]) == 7) sc += 9.0
+                        }
+                    }
+                    if (sc > bestSc) {
+                        bestSc = sc
+                        bestNb = nb
+                        bestClr = clr
+                        found = true
+                    }
+                }
+            }
+        }
+        return if (found) longArrayOf(bestNb, bestClr) else null
+    }
+
+    /**
+     * Common Random Numbers (CRN) Monte Carlo next-tray lookahead (ported from Termux C v32.0).
+     * Checks all 4 (or 6 in danger/high-combo) orderings so combo-preserving plans are scored accurately.
+     */
+    private fun evalNextTrayMcCrn(
+        board: Long,
+        msc: Int,
+        combo: Int,
+        trays: Array<IntArray>,
+        nOrders: Int,
+    ): Double {
+        val nTrays = trays.size
+        var survived = 0
+        var keptCombo = 0
+        var healthFillSum = 0
+        val wantClear = msc <= 2
+
+        for (t in 0 until nTrays) {
+            val tr = trays[t]
+            var ok = false
+            var anyKeptAlive = false
+            var bestEndFill = 64
+            for (pass in 0 until nOrders) {
+                if (ok && anyKeptAlive) break
+                if (ok && !wantClear) break
+                val perm = PERMS_3[pass]
+                var b = board
+                var lmsc = msc
+                var alive = true
+                var broken = false
+                var cls = 0L
+                for (k in 0 until 3) {
+                    val needClr = wantClear && !broken && lmsc >= 1
+                    val placed = mcBestPlace(b, tr[perm[k]], needClr)
+                    if (placed == null) {
+                        alive = false
+                        break
+                    }
+                    b = placed[0]
+                    val clr = placed[1]
+                    if (clr > 0L) {
+                        cls += clr
+                        lmsc = 0
+                    } else {
+                        lmsc++
+                        if (lmsc >= 3) broken = true
+                    }
+                }
+                if (alive) {
+                    val ef = java.lang.Long.bitCount(b)
+                    if (!ok || ef < bestEndFill) bestEndFill = ef
+                    ok = true
+                    if (!broken && cls > 0L) anyKeptAlive = true
+                }
+            }
+            if (ok) {
+                survived++
+                healthFillSum += bestEndFill
+            }
+            if (ok && anyKeptAlive) keptCombo++
+        }
+
+        val survRate = survived.toDouble() / nTrays
+        val comboRate = keptCombo.toDouble() / nTrays
+        val avgEndFill = if (survived > 0) healthFillSum.toDouble() / survived else 50.0
+        val dropRate = if (combo >= 3) 1.0 - comboRate else 0.0
+        val cCap = min(combo, 100).toDouble()
+        val comboW = if (combo >= 3) 185.0 + cCap * 1.65 else 100.0
+        val dropPen = dropRate * (if (combo >= 3) 78.0 + cCap * 1.05 else 0.0)
+        val healthBonus = (30.0 - avgEndFill) * 1.25
+        return survRate * 140.0 + comboRate * comboW - dropPen + healthBonus
+    }
+
+    private fun evalStepBonus(
+        cleared: Int,
+        msc: Int,
+        combo: Int,
+        filledBefore: Int,
+        fit33Before: Boolean,
+        wKeep: Double,
+    ): Pair<Double, IntArray> {
+        val danger = filledBefore >= 42 || (!fit33Before && filledBefore >= 34)
+        var nextMsc: Int
+        var nextCombo: Int
+        var bonus = 0.0
+        if (cleared > 0) {
+            var multiPts = (cleared * cleared).toDouble() * 20.0
+            if (msc <= 2) {
+                nextCombo = combo + 1
+                val urgency = if (msc == 2) 1.48 else if (msc == 1) 1.15 else 0.80
+                val heartMult = (if (nextCombo >= 3) 1.0 + 0.040 * nextCombo else 1.0).coerceAtMost(2.4)
+                var keepW = if (!danger) 175.0 else 108.0
+                if (nextCombo == 3) keepW += 65.0
+                val streakTerm = (nextCombo * 11.5).coerceAtMost(165.0)
+                if (msc == 0 && filledBefore < 28 && cleared >= 2) multiPts *= 0.65
+                bonus += (keepW + streakTerm) * urgency + multiPts * heartMult
+            } else {
+                nextCombo = 1
+                bonus += 98.0 + multiPts
+            }
+            nextMsc = 0
+        } else {
+            if (msc == 2 && combo > 0) {
+                nextCombo = 0
+                nextMsc = 3
+                val fullPen = (if (combo >= 3) 520.0 + combo * 19.0 else 220.0).coerceAtMost(2600.0)
+                val damp = when {
+                    filledBefore >= 46 -> 0.35
+                    filledBefore >= 42 -> 0.55
+                    !fit33Before && filledBefore >= 36 -> 0.62
+                    filledBefore >= 36 -> 1.0 - (filledBefore - 36) * 0.05
+                    else -> 1.0
+                }
+                bonus -= fullPen * damp
+            } else {
+                nextCombo = combo
+                nextMsc = if (msc < 3) msc + 1 else 3
+            }
+        }
+        return (bonus * wKeep) to intArrayOf(nextMsc, nextCombo)
+    }
+
+    /**
+     * Exact v32.0/v33.0 terminal evaluation with aligned 8 weights:
+     * w8 = [fill, holes, regions, lanes, heart_ready, keep_combo, fuel7, fit33]
+     */
     private fun evalBoard(
         board: Long,
         msc: Int,
         combo: Int,
         w8: DoubleArray = weights8,
     ): Double {
+        val wFill = w8[0]
+        val wHoles = w8[1]
+        val wReg = w8[2]
+        val wLanes = w8[3]
+        val wHr = w8[4]
+        val wFuel7 = w8[6]
+        val wFit33 = w8[7]
         val alpha = nnAlpha.coerceIn(0.0, 0.5)
-        val filled = java.lang.Long.bitCount(board)
-        val fit33 = countFitRect(board, 3, 3, 4)
-        val panic = filled >= 42 || (fit33 == 0 && filled >= 34)
-        val holes4 = countHoles4(board)
-        val reg = emptyRegionStats(board)
-        val lanes5 = countOpenLanes(board)
-        val fit15 = countFitRect(board, 1, 5, 3)
-        val fit51 = countFitRect(board, 5, 1, 3)
 
+        val filled = java.lang.Long.bitCount(board)
+        val fit33Cnt = countFitRect(board, 3, 3, 4)
+        val fit15Cnt = countFitRect(board, 1, 5, 3)
+        val fit51Cnt = countFitRect(board, 5, 1, 3)
+        val caution = filled >= 26
+        val panic = filled >= 42 || (fit33Cnt == 0 && filled >= 34)
+
+        var score = 0.0
+        if (filled == 0) score += if (combo >= 10) 180.0 else 280.0
+        val fillW = if (filled > 46) 12.8 else if (panic) 8.2 else if (caution) 4.8 else 2.6
+        score -= filled * fillW * wFill
+
+        val lanes5 = countOpenLanes(board)
+        if (caution) {
+            score += lanes5 * (if (panic) 9.0 else 4.6) * wLanes
+            val cfill = java.lang.Long.bitCount(board and CENTER_MASK)
+            if (cfill > 8) score -= (cfill - 8) * (if (panic) 5.6 else 2.8)
+        } else if (lanes5 == 0) {
+            score -= 22.0 * wLanes
+        }
+
+        val bufScale = if (panic) 0.60 else 1.0
+        val streakScale = (1.0 + combo * 0.015).coerceAtMost(3.2)
+        val bs = bufScale * streakScale
+        score += when (msc) {
+            0 -> 105.0 * bs
+            1 -> 52.0 * bs
+            2 -> -95.0 * bs
+            else -> -160.0 * bs
+        }
+
+        val horiz = java.lang.Long.bitCount((board xor (board ushr 1)) and NOT_RIGHT)
+        val vert = java.lang.Long.bitCount(board xor (board ushr 8))
+        val edges = java.lang.Long.bitCount(board and COL_MASKS[0]) +
+            java.lang.Long.bitCount(board and COL_MASKS[7]) +
+            java.lang.Long.bitCount(board and ROW_MASKS[0]) +
+            java.lang.Long.bitCount(board and ROW_MASKS[7])
+        score -= (horiz + vert + edges) * 1.42
+
+        val holes4 = countHoles4(board)
+        score -= holes4 * 27.0 * wHoles
+
+        val reg = emptyRegionStats(board)
+        if (reg[0] > 1) score -= (reg[0] - 1) * 17.0 * wReg
+        score -= reg[1] * 16.0 * wReg
+
+        // Fuel Reserve + Golden Cross
         var almost7 = 0
         var almost6 = 0
+        var r7Mask = 0L
+        var c7Mask = 0L
         for (i in 0 until 8) {
             val rc = java.lang.Long.bitCount(board and ROW_MASKS[i])
             val cc = java.lang.Long.bitCount(board and COL_MASKS[i])
-            if (rc == 7) almost7++ else if (rc == 6) almost6++
-            if (cc == 7) almost7++ else if (cc == 6) almost6++
+            if (rc == 7) { score += 19.0 * wFuel7; almost7++; r7Mask = r7Mask or ROW_MASKS[i] }
+            else if (rc == 6) { score += 8.0 * wFuel7; almost6++ }
+            if (cc == 7) { score += 19.0 * wFuel7; almost7++; c7Mask = c7Mask or COL_MASKS[i] }
+            else if (cc == 6) { score += 8.0 * wFuel7; almost6++ }
         }
-        val horiz = java.lang.Long.bitCount((board xor (board ushr 1)) and NOT_RIGHT)
-        val vert = java.lang.Long.bitCount(board xor (board ushr 8))
-        val cfill = java.lang.Long.bitCount(board and CENTER_MASK)
+        if (almost7 >= 2) score += (almost7 - 1) * 12.0 * wFuel7
+        if (combo >= 3 && filled < 32 && almost7 == 0 && almost6 == 0) score -= 36.0 * wFuel7
+        val goldenCross = java.lang.Long.bitCount((board.inv()) and r7Mask and c7Mask)
+        if (goldenCross > 0) score += goldenCross * 26.0 * wFuel7
 
-        var score = 0.0
-        score -= filled * (if (panic) 4.4 else 1.5) * w8[0]
-        score -= holes4 * (if (panic) 24.0 else 15.0) * w8[1]
-        score -= (reg[0] - 1) * 7.5 * w8[1]
-        score -= reg[1] * 8.5 * w8[1]
-        score -= (horiz + vert) * 1.15 * w8[2]
-        score += lanes5 * 6.5 * w8[3]
-        score += almost7 * (if (msc >= 1) 18.0 else 11.0) * w8[4]
-        score += almost6 * 4.5 * w8[4]
-        score += (if (fit33 > 0) (if (panic) 52.0 else 30.0) * w8[6] + (fit33 - 1) * 8.0 * w8[6] else -48.0 * w8[6])
-        score += (if (fit15 > 0) (if (panic) 34.0 else 16.0) * w8[6] + (fit15 - 1) * 6.0 * w8[6] else 0.0)
-        score += (if (fit51 > 0) (if (panic) 34.0 else 16.0) * w8[6] + (fit51 - 1) * 6.0 * w8[6] else 0.0)
-        score -= cfill * 0.8
-        score += canFitRect(board, 2, 3) * 9.0 + canFitRect(board, 3, 2) * 9.0 + canFitRect(board, 2, 2) * 7.0
+        // Heart-ready combo defense
+        val hr = heartReadyScore(board)
+        val hrW = if (combo >= 3) 7.0 else 3.6
+        score += hr * hrW * wHr
+        if (combo >= 3 && msc >= 1 && hr == 0) score -= 58.0 * wHr
+
+        // Space preservation (3x3, 1x5, 5x1, 2x3, 3x2, 2x2)
+        score += if (fit33Cnt > 0) (if (panic) 78.0 else 34.0) * wFit33 + (fit33Cnt - 1) * 12.0 * wFit33
+        else -(if (combo >= 3) 65.0 else 38.0) * wFit33
+        if (fit15Cnt > 0) score += (if (panic) 36.0 else 17.0) * wFit33 + (fit15Cnt - 1) * 7.0 * wFit33
+        if (fit51Cnt > 0) score += (if (panic) 36.0 else 17.0) * wFit33 + (fit51Cnt - 1) * 7.0 * wFit33
+        if (canFitRect(board, 2, 3) != 0) score += 9.0
+        if (canFitRect(board, 3, 2) != 0) score += 9.0
+        if (canFitRect(board, 2, 2) != 0) score += 7.0
+
         score += combo * 1.6
-
-        // Hot-updatable neural blend (default alpha = 0.15, safely clamped to 0.0..0.5)
         score += alpha * nnValueBoard(board, msc, combo).toDouble()
         return score
     }
 
+    private class SearchCand(
+        val quick: Double,
+        val pl: Placement,
+        val nb: Long,
+        val clr: Int,
+        val nMsc: Int,
+        val nCombo: Int,
+        val sb: Double,
+    )
+
+    private data class TopPlan(
+        var score: Double,
+        val board: Long,
+        val msc: Int,
+        val combo: Int,
+        val steps: List<MoveStep>,
+        val expectedFilled: Int,
+    )
+
+    private fun insertTopK(top: ArrayList<TopPlan>, cap: Int, cand: TopPlan) {
+        for (existing in top) {
+            if (existing.board == cand.board && existing.msc == cand.msc && existing.combo == cand.combo) {
+                if (cand.score > existing.score) {
+                    val idx = top.indexOf(existing)
+                    top[idx] = cand
+                }
+                return
+            }
+        }
+        if (top.size < cap) {
+            top.add(cand)
+        } else {
+            var minIdx = 0
+            for (i in 1 until top.size) {
+                if (top[i].score < top[minIdx].score) minIdx = i
+            }
+            if (cand.score > top[minIdx].score) {
+                top[minIdx] = cand
+            }
+        }
+    }
+
     /**
-     * Solve the best placement order for 1..3 pieces on the 8x8 board.
-     * Runs in ~3-15ms on Android ART without needing C/NDK.
+     * v33.0 PRO-SHIELD solver:
+     *  - Aligned w8[0..7] matching Termux C v32.0 CHAMPION exactly
+     *  - Dynamic beam search (36/22/14 calm -> 56/32/18 danger/high-combo)
+     *  - Top-K Common Random Numbers (CRN) Monte Carlo next-tray lookahead (16..28 trays x 4..6 orders)
      */
     fun solveBestPlan(
         boardMask: Long,
@@ -409,15 +750,26 @@ object BotBrainV32 {
         val plLists = pieces.map { compilePlacements(it) }
         if (plLists.any { it.isEmpty() }) return null
 
+        val initFill = java.lang.Long.bitCount(boardMask)
+        val initFit33 = canFitRect(boardMask, 3, 3) != 0
+        val highDefense = initFill >= 38 || !initFit33 || (comboStreak >= 15 && movesSinceClear >= 2)
+        val midDefense = initFill >= 28 || (comboStreak >= 15 && movesSinceClear >= 1)
+
+        val beams = when (n) {
+            3 -> if (highDefense) intArrayOf(56, 32, 18) else if (midDefense) intArrayOf(44, 26, 16) else intArrayOf(36, 22, 14)
+            2 -> if (highDefense) intArrayOf(48, 32) else intArrayOf(36, 24)
+            else -> intArrayOf(48)
+        }
+        val topCap = if (highDefense) 14 else if (midDefense) 12 else 10
+        val mcTraysCount = if (highDefense) 28 else if (midDefense) 20 else 16
+        val mcOrders = if (highDefense || midDefense) 6 else 4
+
         val perms = when (n) {
             3 -> PERMS_3
             2 -> PERMS_2
             else -> PERMS_1
         }
-
-        var bestScore = -1e18
-        var bestSteps: List<MoveStep>? = null
-        var bestFilled = 0
+        val top = ArrayList<TopPlan>(topCap)
 
         fun rec(
             board: Long,
@@ -430,60 +782,84 @@ object BotBrainV32 {
         ) {
             if (depth == n) {
                 val s = bonus + evalBoard(board, msc, combo, w8)
-                if (s > bestScore) {
-                    bestScore = s
-                    bestSteps = ArrayList(curSteps)
-                    bestFilled = java.lang.Long.bitCount(board)
-                }
+                insertTopK(
+                    top, topCap,
+                    TopPlan(s, board, msc, combo, ArrayList(curSteps), java.lang.Long.bitCount(board)),
+                )
                 return
             }
             val pIdx = perm[depth]
             val pList = plLists[pIdx]
+            val bf = java.lang.Long.bitCount(board)
+            val bFit33 = canFitRect(board, 3, 3) != 0
+            val beam = beams[depth]
 
-            // Score top candidates for beam pruning (keeps search ultra-fast on mobile!)
-            val beam = if (depth == 0) 20 else if (depth == 1) 14 else 8
-            val cands = ArrayList<Pair<Placement, Double>>(pList.size)
+
+
+            val cands = ArrayList<SearchCand>(pList.size)
             for (pl in pList) {
                 if ((board and pl.mask) != 0L) continue
                 val res = placeAndClear(board, pl.mask)
                 val nb = res[0]
                 val clr = res[1].toInt()
-                val nMsc = if (clr > 0) 0 else msc + 1
-                val nCombo = if (clr > 0) combo + 1 else if (nMsc >= 3) 0 else combo
-                val stepBonus = when {
-                    clr > 0 -> (22.0 + clr * clr * 14.0 + min(nCombo, 80) * 1.4) * w8[5]
-                    nMsc >= 3 && combo >= 3 -> -95.0 * w8[7]
-                    else -> 0.0
-                }
-                val approx = stepBonus + evalBoard(nb, nMsc, nCombo, w8)
-                cands.add(pl to approx)
+                val (sb, nxt) = evalStepBonus(clr, msc, combo, bf, bFit33, w8[5])
+                val nMsc = nxt[0]
+                val nCombo = nxt[1]
+                val nf = java.lang.Long.bitCount(nb)
+                val horiz = java.lang.Long.bitCount((nb xor (nb ushr 1)) and NOT_RIGHT)
+                val vert = java.lang.Long.bitCount(nb xor (nb ushr 8))
+                val holes = countHoles4(nb)
+                val clrW = if (combo >= 3 && nf < 30) 14.0 else 26.0
+                val cPts = (clr * clr) * (clrW * 0.65) + clr * clrW
+                val quick = sb * 0.85 + cPts - nf * 3.1 - (horiz + vert) * 0.95 - holes * 7.5
+                cands.add(SearchCand(quick, pl, nb, clr, nMsc, nCombo, sb))
             }
             if (cands.isEmpty()) return
-            cands.sortByDescending { it.second }
-            val limit = min(beam, cands.size)
-            for (k in 0 until limit) {
-                val pl = cands[k].first
-                val res = placeAndClear(board, pl.mask)
-                val nb = res[0]
-                val clr = res[1].toInt()
-                val nMsc = if (clr > 0) 0 else msc + 1
-                val nCombo = if (clr > 0) combo + 1 else if (nMsc >= 3) 0 else combo
-                val stepBonus = when {
-                    clr > 0 -> (22.0 + clr * clr * 14.0 + min(nCombo, 80) * 1.4) * w8[5]
-                    nMsc >= 3 && combo >= 3 -> -95.0 * w8[7]
-                    else -> 0.0
-                }
-                curSteps.add(MoveStep(pIdx, pl.r, pl.c, clr))
-                rec(nb, perm, depth + 1, nMsc, nCombo, bonus + stepBonus, curSteps)
+            if (cands.size > beam) {
+                cands.sortByDescending { it.quick }
+            }
+            val limit = min(cands.size, beam)
+            for (i in 0 until limit) {
+                val c = cands[i]
+                curSteps.add(MoveStep(pIdx, c.pl.r, c.pl.c, c.clr))
+                rec(c.nb, perm, depth + 1, c.nMsc, c.nCombo, bonus + c.sb, curSteps)
                 curSteps.removeAt(curSteps.lastIndex)
             }
         }
 
-        val cur = ArrayList<MoveStep>(n)
+        val buf = ArrayList<MoveStep>(n)
         for (perm in perms) {
-            rec(boardMask, perm, 0, movesSinceClear, comboStreak, 0.0, cur)
+            rec(boardMask, perm, 0, movesSinceClear, comboStreak, 0.0, buf)
         }
-        val steps = bestSteps ?: return null
-        return BestPlan(steps, bestScore, bestFilled)
+        if (top.isEmpty()) return null
+
+        // Single-plan fast path when only 1 distinct leaf exists
+        if (top.size == 1) {
+            val only = top[0]
+            return BestPlan(only.steps, only.score, only.expectedFilled)
+        }
+
+        // Common Random Numbers sampled ONCE from root board state
+        val seed = (0x9E3779B9.toInt() xor boardMask.toInt() xor (boardMask ushr 32).toInt() xor (comboStreak * 2654435761L).toInt())
+        val rng = intArrayOf(if (seed == 0) 987654321 else seed)
+        val trays = Array(mcTraysCount) {
+            intArrayOf(
+                sampleShapeCdf(xorshift32(rng)),
+                sampleShapeCdf(xorshift32(rng)),
+                sampleShapeCdf(xorshift32(rng)),
+            )
+        }
+
+        var best = top[0]
+        var bestTotal = -1e18
+        for (cand in top) {
+            val mc = evalNextTrayMcCrn(cand.board, cand.msc, cand.combo, trays, mcOrders)
+            val total = cand.score + mc
+            if (total > bestTotal) {
+                bestTotal = total
+                best = cand
+            }
+        }
+        return BestPlan(best.steps, bestTotal, best.expectedFilled)
     }
 }
