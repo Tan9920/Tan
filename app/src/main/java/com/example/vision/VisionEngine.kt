@@ -63,6 +63,9 @@ object VisionEngine {
         bottom = 0.6396f,
     )
 
+    @Volatile
+    var activeBoardRect: NormalizedRect = DEFAULT_BOARD_RECT
+
     // Default normalized 3 tray slots
     const val TRAY_TOP = 0.6750f
     const val TRAY_BOTTOM = 0.8650f
@@ -108,7 +111,7 @@ object VisionEngine {
         col: Int,
         screenWidth: Int,
         screenHeight: Int,
-        boardRect: NormalizedRect = DEFAULT_BOARD_RECT,
+        boardRect: NormalizedRect = activeBoardRect,
     ): Pair<Float, Float> {
         val left = boardRect.left * screenWidth
         val top = boardRect.top * screenHeight
@@ -125,7 +128,7 @@ object VisionEngine {
      */
     fun analyzeImage(
         image: Image,
-        boardRect: NormalizedRect = DEFAULT_BOARD_RECT,
+        boardRect: NormalizedRect = activeBoardRect,
     ): VisionFrameResult {
         val plane = image.planes[0]
         val buffer = plane.buffer.duplicate()
@@ -155,7 +158,7 @@ object VisionEngine {
         pixels: IntArray,
         width: Int,
         height: Int,
-        boardRect: NormalizedRect = DEFAULT_BOARD_RECT,
+        boardRect: NormalizedRect = activeBoardRect,
     ): VisionFrameResult {
         val accessor = object : PixelAccessor {
             override val w: Int = width

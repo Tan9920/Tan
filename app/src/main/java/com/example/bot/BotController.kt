@@ -87,6 +87,14 @@ data class BotUiState(
     val isScreenOn: Boolean = true,
     val visionTelemetry: VisionTelemetry = VisionTelemetry(),
     val notificationPermissionGranted: Boolean = true,
+    val brainVersion: String = BotBrainV32.brainVersion,
+    val brainAlpha: Double = BotBrainV32.nnAlpha,
+    val brainIsCustom: Boolean = false,
+    val brainUpdateMessage: String? = null,
+    val brainUpdateIsError: Boolean = false,
+    val showBrainJsonDialog: Boolean = false,
+    val showPermissionWizard: Boolean = false,
+    val permissionWizardDismissed: Boolean = false,
 ) {
     val isRunning: Boolean get() = runState == BotRunState.RUNNING
 
@@ -126,7 +134,15 @@ data class BotUiState(
             isGameInForeground == other.isGameInForeground &&
             isScreenOn == other.isScreenOn &&
             visionTelemetry == other.visionTelemetry &&
-            notificationPermissionGranted == other.notificationPermissionGranted
+            notificationPermissionGranted == other.notificationPermissionGranted &&
+            brainVersion == other.brainVersion &&
+            brainAlpha == other.brainAlpha &&
+            brainIsCustom == other.brainIsCustom &&
+            brainUpdateMessage == other.brainUpdateMessage &&
+            brainUpdateIsError == other.brainUpdateIsError &&
+            showBrainJsonDialog == other.showBrainJsonDialog &&
+            showPermissionWizard == other.showPermissionWizard &&
+            permissionWizardDismissed == other.permissionWizardDismissed
     }
 
     override fun hashCode(): Int {
@@ -222,6 +238,46 @@ class BotController(
 
     fun toggleInAppPill() {
         _state.value = _state.value.copy(showInAppPill = !_state.value.showInAppPill)
+    }
+
+    fun setBrainJsonDialogVisible(visible: Boolean) {
+        _state.value = _state.value.copy(showBrainJsonDialog = visible)
+    }
+
+    fun setPermissionWizardVisible(visible: Boolean, userDismissed: Boolean = false) {
+        _state.value = _state.value.copy(
+            showPermissionWizard = visible,
+            permissionWizardDismissed = if (userDismissed) true else _state.value.permissionWizardDismissed,
+        )
+    }
+
+    fun applyBrainState(
+        version: String,
+        alpha: Double,
+        isCustom: Boolean,
+        message: String?,
+        isError: Boolean,
+        dragMs: Long? = null,
+        delayNormalMs: Long? = null,
+        delayClearMs: Long? = null,
+    ) {
+        val cur = _state.value
+        val updatedTiming = cur.timing.copy(
+            swipeDurationMs = dragMs?.toInt()?.coerceIn(40, 300) ?: cur.timing.swipeDurationMs,
+            normalDelayMs = delayNormalMs?.toInt()?.coerceIn(40, 600) ?: cur.timing.normalDelayMs,
+            clearDelayMs = delayClearMs?.toInt()?.coerceIn(100, 800) ?: cur.timing.clearDelayMs,
+        )
+        _state.value = cur.copy(
+            timing = updatedTiming,
+            brainVersion = version,
+            brainAlpha = alpha,
+            brainIsCustom = isCustom,
+            brainUpdateMessage = message,
+            brainUpdateIsError = isError,
+        )
+        if (!isError && cur.mode == BotMode.IN_APP_SIMULATION && !cur.isRunning) {
+            recomputeSimulationPlan()
+        }
     }
 
     fun syncGuardSnapshot(snap: GuardSnapshot) {
@@ -621,14 +677,16 @@ class BotController(
 
                 val targetRowCenter = step.row + (piece.h - 1) * 0.5f
                 val targetColCenter = step.col + (piece.w - 1) * 0.5f
+                val rect = VisionEngine.activeBoardRect
                 val (endX, endY) = VisionEngine.boardCellCenter(
                     row = 0,
                     col = 0,
                     screenWidth = frame.screenWidth,
                     screenHeight = frame.screenHeight,
+                    boardRect = rect,
                 ).let { (c0x, c0y) ->
-                    val bW = (VisionEngine.DEFAULT_BOARD_RECT.right - VisionEngine.DEFAULT_BOARD_RECT.left) * frame.screenWidth
-                    val bH = (VisionEngine.DEFAULT_BOARD_RECT.bottom - VisionEngine.DEFAULT_BOARD_RECT.top) * frame.screenHeight
+                    val bW = (rect.right - rect.left) * frame.screenWidth
+                    val bH = (rect.bottom - rect.top) * frame.screenHeight
                     val cellW = bW / 8f
                     val cellH = bH / 8f
                     (c0x + targetColCenter * cellW) to (c0y + targetRowCenter * cellH)

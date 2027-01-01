@@ -11,7 +11,7 @@ import kotlin.math.min
  *  - 30K 4-regime CEM weights: [0.836, 1.050, 0.780, 0.880, 1.079, 0.780, 0.799, 1.167]
  *  - Neural Value Net 24 -> 32 -> 1 ReLU MLP (Val R^2 = 0.8934)
  *  - Proven optimal neural blend: alpha = 0.15 (40-seed 4-regime ablation winner, FIT = 3225)
- *  - Lightweight real-time LiveMind (online Bayesian shape counter, <0.1ms per tray)
+ *  - Supports safe live hot-updating via @Volatile parameters without reinstalling APK.
  */
 data class PieceInput(
     val slotIndex: Int,
@@ -38,9 +38,10 @@ data class BestPlan(
 
 object BotBrainV32 {
     const val VERSION = "v32.0 CHAMPION (Kotlin)"
+    const val DEFAULT_VERSION_LABEL = "v32.0 CHAMPION"
     const val NN_ALPHA = 0.15
 
-    // 30K 4-regime CEM weights
+    // Immutable baseline v32.0 CHAMPION defaults (preserved intact for instant reset)
     val DEFAULT_WEIGHTS_8 = doubleArrayOf(
         0.836, 1.050, 0.780, 0.880, 1.079, 0.780, 0.799, 1.167
     )
@@ -51,15 +52,15 @@ object BotBrainV32 {
     private val NOT_LEFT = 0xFEFEFEFEFEFEFEFEUL.toLong()
     private const val CENTER_MASK = 0x00003C3C3C3C0000L
 
-    // Exact pre-trained 24->32->1 MLP weights from v32.0 CHAMPION
-    private val NN_F_MEAN = floatArrayOf(15.395469f, 0.033906f, 1.219531f, 0.143281f, 8.280625f, 0.238437f, 0.726250f, 0.000000f, 9.132656f, 3.553437f, 2.952031f, 2.951250f, 0.994844f, 0.995156f, 0.999531f, 14.052812f, 16.282031f, 7.189531f, 4.252344f, 0.138125f, 26.203750f, 2.811389f, 2.646077f, 3.483125f)
-    private val NN_F_STD = floatArrayOf(5.425577f, 0.209031f, 0.526272f, 0.589440f, 2.950371f, 0.470396f, 0.712214f, 0.000100f, 5.607366f, 0.969353f, 0.291085f, 0.296013f, 0.071622f, 0.069428f, 0.021646f, 5.807271f, 6.176694f, 3.958715f, 2.479587f, 0.621477f, 17.749640f, 1.730439f, 1.691851f, 2.406118f)
-    private const val NN_Y_MEAN = 355.646142f
-    private const val NN_Y_STD = 56.817619f
-    private val NN_B1 = floatArrayOf(-0.126941f, 0.067500f, -0.102902f, -0.021014f, -0.203634f, 0.174886f, -0.211551f, -0.409485f, -0.894339f, -1.083652f, -0.096426f, 0.067102f, -1.975974f, 0.081634f, -0.272003f, -1.068200f, -1.082088f, -0.112415f, -0.156994f, 0.467833f, -0.712427f, 0.167192f, 0.059574f, 0.027941f, -0.162983f, -0.098254f, 0.027538f, -0.040607f, -0.678081f, 0.134905f, -0.230580f, -0.404120f)
-    private val NN_W2 = floatArrayOf(0.254214f, 0.117617f, 0.121142f, 0.103441f, 0.162626f, -0.200311f, -0.121363f, -0.148458f, -0.364664f, -0.449899f, -0.164184f, 0.190673f, -1.625107f, 0.112676f, 0.218885f, -0.468457f, -0.196752f, -0.113948f, -0.175496f, 0.119906f, -0.189826f, 0.232393f, 0.118771f, -0.191518f, -0.250721f, 0.184193f, 0.120543f, -0.151292f, -0.201802f, 0.167197f, -0.081679f, -0.139248f)
-    private const val NN_B2 = 0.112901f
-    private val NN_W1: Array<FloatArray> = arrayOf(
+    // Exact pre-trained 24->32->1 MLP baseline weights from v32.0 CHAMPION
+    private val DEFAULT_NN_F_MEAN = floatArrayOf(15.395469f, 0.033906f, 1.219531f, 0.143281f, 8.280625f, 0.238437f, 0.726250f, 0.000000f, 9.132656f, 3.553437f, 2.952031f, 2.951250f, 0.994844f, 0.995156f, 0.999531f, 14.052812f, 16.282031f, 7.189531f, 4.252344f, 0.138125f, 26.203750f, 2.811389f, 2.646077f, 3.483125f)
+    private val DEFAULT_NN_F_STD = floatArrayOf(5.425577f, 0.209031f, 0.526272f, 0.589440f, 2.950371f, 0.470396f, 0.712214f, 0.000100f, 5.607366f, 0.969353f, 0.291085f, 0.296013f, 0.071622f, 0.069428f, 0.021646f, 5.807271f, 6.176694f, 3.958715f, 2.479587f, 0.621477f, 17.749640f, 1.730439f, 1.691851f, 2.406118f)
+    private const val DEFAULT_NN_Y_MEAN = 355.646142f
+    private const val DEFAULT_NN_Y_STD = 56.817619f
+    private val DEFAULT_NN_B1 = floatArrayOf(-0.126941f, 0.067500f, -0.102902f, -0.021014f, -0.203634f, 0.174886f, -0.211551f, -0.409485f, -0.894339f, -1.083652f, -0.096426f, 0.067102f, -1.975974f, 0.081634f, -0.272003f, -1.068200f, -1.082088f, -0.112415f, -0.156994f, 0.467833f, -0.712427f, 0.167192f, 0.059574f, 0.027941f, -0.162983f, -0.098254f, 0.027538f, -0.040607f, -0.678081f, 0.134905f, -0.230580f, -0.404120f)
+    private val DEFAULT_NN_W2 = floatArrayOf(0.254214f, 0.117617f, 0.121142f, 0.103441f, 0.162626f, -0.200311f, -0.121363f, -0.148458f, -0.364664f, -0.449899f, -0.164184f, 0.190673f, -1.625107f, 0.112676f, 0.218885f, -0.468457f, -0.196752f, -0.113948f, -0.175496f, 0.119906f, -0.189826f, 0.232393f, 0.118771f, -0.191518f, -0.250721f, 0.184193f, 0.120543f, -0.151292f, -0.201802f, 0.167197f, -0.081679f, -0.139248f)
+    private const val DEFAULT_NN_B2 = 0.112901f
+    private val DEFAULT_NN_W1: Array<FloatArray> = arrayOf(
         floatArrayOf(0.054626f, -0.008348f, 0.434917f, -0.075777f, 0.034354f, 0.177170f, 0.073805f, 0.201333f, -0.010992f, -0.126876f, 0.110361f, 0.003141f, 0.112965f, 0.304218f, 0.153887f, -0.210797f, -0.160216f, -0.158755f, 0.084290f, 0.083660f, -0.243055f, -0.085082f, -0.093243f, 0.608408f, -0.021520f, 0.299083f, -0.054700f, -0.149687f, 0.056853f, -0.131851f, 0.081252f, -0.093039f),
         floatArrayOf(-0.069930f, -0.478972f, 0.121850f, -0.181231f, -0.205030f, 0.231886f, -0.156456f, 0.208620f, 0.105079f, -0.051376f, -0.282152f, 0.271735f, -0.009380f, 0.132652f, -0.162601f, 0.007955f, -0.113320f, 0.408614f, 0.051161f, -0.148463f, -0.499538f, -0.013814f, 0.296112f, -0.563183f, 0.121940f, -0.243782f, -0.192312f, 0.061970f, -0.083188f, 0.225590f, -0.172810f, -0.169200f),
         floatArrayOf(-0.073570f, 0.782183f, -0.235388f, -0.144141f, 0.324575f, 0.174998f, -0.197886f, -0.090355f, 0.245856f, 0.174902f, 0.460495f, -0.018645f, -0.021777f, 0.054060f, -0.286611f, -0.164139f, -0.058909f, -0.175044f, 0.062096f, 0.004944f, 0.366069f, -0.009116f, -0.321622f, -0.022266f, -0.207005f, 0.146146f, 0.331836f, -0.017482f, 0.058600f, 0.094695f, -0.151748f, 0.158103f),
@@ -67,7 +68,7 @@ object BotBrainV32 {
         floatArrayOf(0.079789f, -0.259306f, 0.049385f, -0.315736f, 0.198897f, -0.204862f, 0.087827f, 0.026395f, -0.081434f, 0.104123f, -0.129586f, 0.079810f, 0.016253f, -0.249886f, 0.273570f, -0.033411f, -0.008941f, 0.114013f, 0.435353f, -0.149682f, 0.237394f, 0.209718f, 0.001695f, -0.184124f, 0.070452f, 0.126533f, -0.258771f, -0.189517f, 0.318839f, -0.154482f, 0.440886f, 0.199466f),
         floatArrayOf(0.130643f, -0.124432f, -0.396139f, 0.287700f, 0.275539f, -0.445102f, 0.436926f, 0.475859f, 0.360410f, 0.340530f, -0.001120f, -0.160954f, -0.008100f, 0.257514f, 0.652238f, 0.088337f, 0.126268f, -0.017694f, 0.081119f, -0.144047f, -0.249827f, -0.443499f, -0.085663f, -0.126755f, -0.164053f, -0.838267f, -0.258470f, 0.040106f, -0.147505f, -0.095931f, -0.265942f, 0.438719f),
         floatArrayOf(-0.119820f, -0.425697f, 0.135443f, 0.499090f, 0.119617f, 0.122265f, 0.116039f, -0.155852f, -0.184277f, 0.035801f, -0.616918f, -0.370862f, -0.049435f, -0.272967f, -0.168486f, 0.291942f, -0.060033f, 0.168018f, -0.050099f, -0.618715f, 0.244441f, 0.152960f, 0.173015f, -0.337986f, -0.406181f, -0.576879f, -0.464377f, -0.187149f, 0.034738f, 0.149417f, 0.469444f, 0.261554f),
-        floatArrayOf(0.000000f, -0.000000f, -0.000000f, -0.000000f, 0.000000f, -0.000000f, -0.000000f, 0.000000f, 0.000000f, -0.000000f, -0.000000f, -0.000000f, -0.000000f, 0.000000f, -0.000000f, 0.000000f, 0.000000f, 0.000000f, 0.000000f, 0.000000f, 0.000000f, 0.000000f, 0.000000f, 0.000000f, -0.000000f, 0.000000f, -0.000000f, 0.000000f, -0.000000f, 0.000000f, 0.000000f, 0.000000f),
+        floatArrayOf(0.000000f, -0.000000f, -0.000000f, -0.000000f, 0.000000f, -0.000000f, -0.000000f, 0.000000f, 0.000000f, -0.000000f, -0.000000f, -0.000000f, -0.000000f, 0.000000f, -0.000000f, 0.000000f, 0.000000f, 0.000000f, 0.000000f, 0.000000f, -0.000000f, 0.000000f, 0.000000f, 0.000000f, -0.000000f, 0.000000f, -0.000000f, 0.000000f, -0.000000f, 0.000000f, 0.000000f, 0.000000f),
         floatArrayOf(0.302971f, 0.366691f, -0.083496f, 0.599810f, -0.217674f, 0.351458f, 0.051137f, -0.445944f, -0.825463f, -0.536806f, 0.319410f, 0.052931f, -0.022857f, -0.040920f, 0.011239f, -0.027036f, 0.558723f, -0.000362f, -0.395066f, -0.294015f, -0.249398f, 0.401816f, 0.562679f, 0.322747f, -0.665542f, 0.058147f, 0.307338f, 0.217138f, -0.269555f, 0.131053f, 0.024320f, -0.340107f),
         floatArrayOf(0.014234f, -0.310698f, 0.106929f, 0.258673f, -0.028092f, 0.395076f, -0.047288f, -0.341939f, 0.180111f, 0.063497f, 0.011006f, 0.176408f, -0.058694f, 0.416139f, -0.121349f, -0.032136f, -0.132192f, -0.296871f, -0.042774f, 0.186737f, 0.345639f, 0.127820f, 0.018357f, 0.216334f, 0.170629f, -0.221808f, -0.080491f, 0.403257f, -0.285032f, 0.044549f, -0.343318f, -0.326211f),
         floatArrayOf(0.175542f, 0.192349f, 0.125940f, 0.081860f, -0.005204f, -0.025950f, 0.249370f, -0.023004f, 0.085348f, 0.089368f, 0.249331f, -0.193514f, 0.014017f, 0.084241f, 0.001870f, -0.003143f, -0.219719f, 0.404830f, -0.318580f, 0.108850f, -0.252786f, -0.255094f, -0.214023f, 0.077611f, -0.230015f, 0.246172f, -0.099984f, 0.076694f, -0.231304f, 0.263101f, 0.322316f, 0.366642f),
@@ -85,6 +86,48 @@ object BotBrainV32 {
         floatArrayOf(0.305648f, -0.471219f, 0.034181f, 0.292847f, -0.046869f, -0.032849f, 0.088364f, -0.488316f, -0.016043f, -0.528156f, -0.170088f, -0.159202f, 0.027919f, -0.363925f, -0.117614f, -0.051731f, -0.277201f, 0.424198f, 0.298386f, 0.539907f, -0.235417f, -0.052386f, -0.154132f, 0.351018f, -0.140995f, -0.008414f, -0.001118f, 0.604821f, -0.331908f, 0.526458f, -0.313299f, 0.080185f),
         floatArrayOf(0.322256f, -0.133070f, -0.657139f, 0.265106f, 0.379005f, 0.226375f, 0.085722f, -0.061719f, 0.006951f, 0.163126f, 0.054022f, -0.069681f, -0.014769f, 0.199974f, -0.186801f, -0.064787f, -0.192060f, 0.173752f, 0.384009f, -0.217323f, -0.196866f, 0.337477f, -0.026759f, -0.224470f, -0.331591f, 0.145133f, -0.481947f, 0.151317f, 0.201458f, -0.295302f, -0.088456f, 0.300396f)
     )
+
+    // Hot-updatable @Volatile brain state (initialized to v32.0 CHAMPION defaults)
+    @Volatile var brainVersion: String = DEFAULT_VERSION_LABEL
+    @Volatile var weights8: DoubleArray = DEFAULT_WEIGHTS_8.copyOf()
+    @Volatile var nnAlpha: Double = NN_ALPHA
+    @Volatile var nnMean: FloatArray = DEFAULT_NN_F_MEAN.copyOf()
+    @Volatile var nnStd: FloatArray = DEFAULT_NN_F_STD.copyOf()
+    @Volatile var nnYMean: Float = DEFAULT_NN_Y_MEAN
+    @Volatile var nnYStd: Float = DEFAULT_NN_Y_STD
+    @Volatile var nnB1: FloatArray = DEFAULT_NN_B1.copyOf()
+    @Volatile var nnW2: FloatArray = DEFAULT_NN_W2.copyOf()
+    @Volatile var nnB2: Float = DEFAULT_NN_B2
+    @Volatile var nnW1: Array<FloatArray> = Array(24) { i -> DEFAULT_NN_W1[i].copyOf() }
+
+    /** Optional dynamic coordinate & timing defaults loaded from JSON brain updates. */
+    @Volatile var boardRect: FloatArray = floatArrayOf(0.0519f, 0.2392f, 0.9472f, 0.6396f)
+    @Volatile var dragMs: Long = 110L
+    @Volatile var delayNormalMs: Long = 160L
+    @Volatile var delayClearMs: Long = 360L
+
+    /**
+     * Immediately restores all weights, MLP matrices, timings, coordinates, and version label
+     * back to the built-in v32.0 CHAMPION defaults.
+     */
+    @Synchronized
+    fun resetToDefault() {
+        brainVersion = DEFAULT_VERSION_LABEL
+        weights8 = DEFAULT_WEIGHTS_8.copyOf()
+        nnAlpha = NN_ALPHA
+        nnMean = DEFAULT_NN_F_MEAN.copyOf()
+        nnStd = DEFAULT_NN_F_STD.copyOf()
+        nnYMean = DEFAULT_NN_Y_MEAN
+        nnYStd = DEFAULT_NN_Y_STD
+        nnB1 = DEFAULT_NN_B1.copyOf()
+        nnW2 = DEFAULT_NN_W2.copyOf()
+        nnB2 = DEFAULT_NN_B2
+        nnW1 = Array(24) { i -> DEFAULT_NN_W1[i].copyOf() }
+        boardRect = floatArrayOf(0.0519f, 0.2392f, 0.9472f, 0.6396f)
+        dragMs = 110L
+        delayNormalMs = 160L
+        delayClearMs = 360L
+    }
 
     private val PERMS_3 = arrayOf(
         intArrayOf(0, 1, 2), intArrayOf(0, 2, 1),
@@ -235,6 +278,15 @@ object BotBrainV32 {
 
     // Exact 24->32->1 ReLU MLP value predictor (<2us per board on Android ART)
     fun nnValueBoard(board: Long, msc: Int, combo: Int): Float {
+        val fMean = nnMean
+        val fStd = nnStd
+        val b1 = nnB1
+        val w1 = nnW1
+        val w2 = nnW2
+        val b2 = nnB2
+        val yMean = nnYMean
+        val yStd = nnYStd
+
         val filled = java.lang.Long.bitCount(board)
         val holes4 = countHoles4(board)
         val reg = emptyRegionStats(board)
@@ -279,22 +331,26 @@ object BotBrainV32 {
             vert.toFloat(), edges.toFloat(), cfill.toFloat(), msc.toFloat(),
             min(combo, 120).toFloat(), rVar, cVar, cornerFill.toFloat()
         )
-        val x = FloatArray(24) { i -> (raw[i] - NN_F_MEAN[i]) / NN_F_STD[i] }
-        var out = NN_B2
-        for (j in 0 until 32) {
-            var s = NN_B1[j]
-            for (i in 0 until 24) s += x[i] * NN_W1[i][j]
-            if (s > 0f) out += s * NN_W2[j]
+        val x = FloatArray(24) { i ->
+            val denom = if (fStd[i] > 1e-6f) fStd[i] else 1f
+            (raw[i] - fMean[i]) / denom
         }
-        return out * NN_Y_STD + NN_Y_MEAN
+        var out = b2
+        for (j in 0 until 32) {
+            var s = b1[j]
+            for (i in 0 until 24) s += x[i] * w1[i][j]
+            if (s > 0f) out += s * w2[j]
+        }
+        return out * yStd + yMean
     }
 
     private fun evalBoard(
         board: Long,
         msc: Int,
         combo: Int,
-        w8: DoubleArray = DEFAULT_WEIGHTS_8,
+        w8: DoubleArray = weights8,
     ): Double {
+        val alpha = nnAlpha.coerceIn(0.0, 0.5)
         val filled = java.lang.Long.bitCount(board)
         val fit33 = countFitRect(board, 3, 3, 4)
         val panic = filled >= 42 || (fit33 == 0 && filled >= 34)
@@ -332,8 +388,8 @@ object BotBrainV32 {
         score += canFitRect(board, 2, 3) * 9.0 + canFitRect(board, 3, 2) * 9.0 + canFitRect(board, 2, 2) * 7.0
         score += combo * 1.6
 
-        // v32.0 CHAMPION: proven optimal neural blend alpha = 0.15
-        score += NN_ALPHA * nnValueBoard(board, msc, combo).toDouble()
+        // Hot-updatable neural blend (default alpha = 0.15, safely clamped to 0.0..0.5)
+        score += alpha * nnValueBoard(board, msc, combo).toDouble()
         return score
     }
 
@@ -346,7 +402,7 @@ object BotBrainV32 {
         pieces: List<PieceInput>,
         movesSinceClear: Int,
         comboStreak: Int,
-        w8: DoubleArray = DEFAULT_WEIGHTS_8,
+        w8: DoubleArray = weights8,
     ): BestPlan? {
         val n = pieces.size
         if (n <= 0 || n > 3) return null

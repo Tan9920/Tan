@@ -53,6 +53,54 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            // Zero-permission SAF OpenDocument picker for JSON brain updates
+            val jsonFilePickerLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument(),
+            ) { uri: Uri? ->
+                if (uri != null) {
+                    viewModel.importBrainJsonFromUri(uri)
+                }
+            }
+
+            val launchMediaProjection = {
+                val shouldAskNotif = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS,
+                    ) != PackageManager.PERMISSION_GRANTED
+                if (shouldAskNotif) {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    val projectionManager = context.getSystemService(MediaProjectionManager::class.java)
+                    if (projectionManager != null) {
+                        mediaProjectionLauncher.launch(projectionManager.createScreenCaptureIntent())
+                    }
+                }
+            }
+
+            val openOverlaySettings = {
+                runCatching {
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:$packageName"),
+                        )
+                    )
+                }.onFailure {
+                    runCatching {
+                        startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
+                    }
+                }
+                Unit
+            }
+
+            val openAccessibilitySettings = {
+                runCatching {
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                }
+                Unit
+            }
+
             LaunchedEffect(Unit) {
                 viewModel.refreshPermissionsAndMetrics()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -69,43 +117,28 @@ class MainActivity : ComponentActivity() {
                     state = state,
                     onToggleBot = viewModel::toggleBotRunning,
                     onSwitchMode = viewModel::switchMode,
-                    onOpenAccessibilitySettings = {
-                        runCatching {
-                            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                        }
-                    },
-                    onOverlayPermissionClick = {
-                        runCatching {
-                            val intent = Intent(
-                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                Uri.parse("package:$packageName"),
-                            )
-                            startActivity(intent)
-                        }.onFailure {
-                            runCatching {
-                                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
-                            }
-                        }
-                    },
+                    onOpenAccessibilitySettings = openAccessibilitySettings,
+                    onOverlayPermissionClick = openOverlaySettings,
                     onToggleSystemOverlay = viewModel::toggleSystemOverlayService,
-                    onRequestMediaProjection = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            val hasNotif = ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.POST_NOTIFICATIONS,
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (!hasNotif) {
-                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                return@BotScreen
-                            }
-                        }
-                        val projectionManager = context.getSystemService(MediaProjectionManager::class.java)
-                        if (projectionManager != null) {
-                            mediaProjectionLauncher.launch(projectionManager.createScreenCaptureIntent())
-                        }
-                    },
+                    onRequestMediaProjection = launchMediaProjection,
                     onStopMediaProjection = viewModel::stopScreenCapture,
                     onSaveTargetPackage = viewModel::saveTargetPackage,
+                    onOpenBrainJsonDialog = { viewModel.setBrainJsonDialogVisible(true) },
+                    onDismissBrainJsonDialog = { viewModel.setBrainJsonDialogVisible(false) },
+                    onApplyBrainJson = { raw -> viewModel.applyBrainJsonText(raw) },
+                    onPickBrainJsonFile = {
+                        jsonFilePickerLauncher.launch(arrayOf("application/json", "text/*"))
+                    },
+                    onResetBrainDefault = viewModel::resetBrainToDefault,
+                    onWizardGrantNext = {
+                        when {
+                            !state.captureActive -> launchMediaProjection()
+                            !state.overlayPermissionGranted -> openOverlaySettings()
+                            !state.accessibilityEnabled -> openAccessibilitySettings()
+                            else -> viewModel.dismissPermissionWizard()
+                        }
+                    },
+                    onWizardLater = viewModel::dismissPermissionWizard,
                     onSwipeDurationChange = viewModel::updateSwipeDuration,
                     onNormalDelayChange = viewModel::updateNormalDelay,
                     onClearDelayChange = viewModel::updateClearDelay,
@@ -119,6 +152,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Automatically re-check permissions and advance the sequential wizard if needed
         viewModel.refreshPermissionsAndMetrics()
     }
 }

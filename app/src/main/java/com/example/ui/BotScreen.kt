@@ -68,8 +68,11 @@ import com.blockblast.bot.BotBrainV32
 import com.example.bot.BotMode
 import com.example.bot.BotRunState
 import com.example.bot.BotUiState
+import com.example.ui.components.BrainJsonInputDialog
+import com.example.ui.components.BrainUpdateCard
 import com.example.ui.components.InAppFloatingPill
 import com.example.ui.components.InteractiveBoardAndTray
+import com.example.ui.components.SequentialPermissionWizardDialog
 import com.example.ui.theme.HairlineBorder
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.vision.VisionEngine
@@ -86,6 +89,13 @@ fun BotScreen(
     onRequestMediaProjection: () -> Unit,
     onStopMediaProjection: () -> Unit,
     onSaveTargetPackage: (String) -> Unit,
+    onOpenBrainJsonDialog: () -> Unit,
+    onDismissBrainJsonDialog: () -> Unit,
+    onApplyBrainJson: (String) -> Unit,
+    onPickBrainJsonFile: () -> Unit,
+    onResetBrainDefault: () -> Unit,
+    onWizardGrantNext: () -> Unit,
+    onWizardLater: () -> Unit,
     onSwipeDurationChange: (Int) -> Unit,
     onNormalDelayChange: (Int) -> Unit,
     onClearDelayChange: (Int) -> Unit,
@@ -175,6 +185,14 @@ fun BotScreen(
                             )
                         }
                         item {
+                            BrainUpdateCard(
+                                state = state,
+                                onOpenJsonDialog = onOpenBrainJsonDialog,
+                                onPickJsonFile = onPickBrainJsonFile,
+                                onResetDefault = onResetBrainDefault,
+                            )
+                        }
+                        item {
                             TimingControlsCard(
                                 swipeMs = state.timing.swipeDurationMs,
                                 normalMs = state.timing.normalDelayMs,
@@ -260,6 +278,14 @@ fun BotScreen(
                                 onClearChange = onClearDelayChange,
                             )
                         }
+                        item {
+                            BrainUpdateCard(
+                                state = state,
+                                onOpenJsonDialog = onOpenBrainJsonDialog,
+                                onPickJsonFile = onPickBrainJsonFile,
+                                onResetDefault = onResetBrainDefault,
+                            )
+                        }
                         item { VisionTelemetryCard(state = state) }
                     }
                 }
@@ -275,6 +301,23 @@ fun BotScreen(
                 )
             }
         }
+    }
+
+    if (state.showBrainJsonDialog) {
+        BrainJsonInputDialog(
+            onDismiss = onDismissBrainJsonDialog,
+            onApplyJson = onApplyBrainJson,
+        )
+    }
+
+    if (state.showPermissionWizard) {
+        SequentialPermissionWizardDialog(
+            mediaProjectionGranted = state.captureActive,
+            overlayGranted = state.overlayPermissionGranted,
+            accessibilityGranted = state.accessibilityEnabled,
+            onGrantNext = onWizardGrantNext,
+            onLater = onWizardLater,
+        )
     }
 }
 
@@ -314,7 +357,7 @@ private fun HeaderSection(
                 " • DỮ LIỆU THẬT"
             } else ""
             Text(
-                text = "${BotBrainV32.VERSION} • NN α=${BotBrainV32.NN_ALPHA}$syncBadge",
+                text = "${state.brainVersion} • NN α=${String.format("%.2f", state.brainAlpha)}$syncBadge",
                 style = MaterialTheme.typography.labelSmall,
                 color = if (syncBadge.isNotEmpty()) colorScheme.primary else colorScheme.secondary,
                 maxLines = 1,
@@ -1022,9 +1065,10 @@ private fun VisionTelemetryCard(state: BotUiState) {
         }
 
         TelemetryLine("Kích thước màn hình", "${t.screenWidth} × ${t.screenHeight} px")
+        val activeRect = VisionEngine.activeBoardRect
         TelemetryLine(
             "Vùng bàn 8x8",
-            "L=${VisionEngine.DEFAULT_BOARD_RECT.left}, T=${VisionEngine.DEFAULT_BOARD_RECT.top}, R=${VisionEngine.DEFAULT_BOARD_RECT.right}, B=${VisionEngine.DEFAULT_BOARD_RECT.bottom}",
+            "L=${String.format("%.4f", activeRect.left)}, T=${String.format("%.4f", activeRect.top)}, R=${String.format("%.4f", activeRect.right)}, B=${String.format("%.4f", activeRect.bottom)}",
         )
         TelemetryLine("Dải nền khay", "y=[0.652..0.672] (bỏ >${VisionEngine.BRIGHT_PIXEL_THRESHOLD})")
         TelemetryLine(

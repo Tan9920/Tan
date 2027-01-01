@@ -8,6 +8,7 @@ import android.content.Context
 object BotPreferences {
     private const val PREFS_NAME = "blocksolver_v32_prefs"
     private const val KEY_TARGET_PACKAGE = "target_game_package"
+    private const val KEY_BRAIN_JSON = "saved_brain_json"
 
     private val IGNORED_SYSTEM_TOKENS = listOf(
         "systemui",
@@ -29,6 +30,21 @@ object BotPreferences {
     fun saveTargetPackage(context: Context, packageName: String) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putString(KEY_TARGET_PACKAGE, packageName.trim()).apply()
+    }
+
+    fun loadSavedBrainJson(context: Context): String? {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getString(KEY_BRAIN_JSON, null)?.takeIf { it.isNotBlank() }
+    }
+
+    fun saveBrainJson(context: Context, jsonText: String) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_BRAIN_JSON, jsonText).apply()
+    }
+
+    fun clearSavedBrainJson(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().remove(KEY_BRAIN_JSON).apply()
     }
 
     /**
