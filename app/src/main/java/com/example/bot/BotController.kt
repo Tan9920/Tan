@@ -542,10 +542,21 @@ class BotController(
                 pause("Cần bật quyền Trợ năng (Accessibility) để tự vuốt")
                 return
             }
-            val snap = GuardStateHolder.snapshot.value
+            var snap = GuardStateHolder.snapshot.value
             if (!snap.isScreenOn) {
                 pause("Màn hình đang tắt • Tự động tạm dừng")
                 return
+            }
+            if (!snap.isGameInForeground) {
+                BlockBlastAccessibilityService.instance?.refreshForegroundPackageNow()
+                snap = GuardStateHolder.snapshot.value
+            }
+            // If user explicitly tapped Resume/Start while on top of the game with PiP/overlay
+            // (and Accessibility XML does not grant canRetrieveWindowContent), allow resuming
+            // using the last detected game package instead of permanently deadlocking in PAUSED.
+            if (!snap.isGameInForeground && snap.lastDetectedGamePackage.isNotBlank()) {
+                GuardStateHolder.updateForegroundPackage(snap.lastDetectedGamePackage)
+                snap = GuardStateHolder.snapshot.value
             }
             if (!snap.isGameInForeground) {
                 _state.value = cur.copy(
