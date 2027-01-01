@@ -130,10 +130,46 @@ class BlockBlastAccessibilityService : AccessibilityService() {
             val midY = (startY + endY) * 0.5f
             quadTo(midX, midY, endX, endY)
         }
+        val builder = GestureDescription.Builder()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val dragStroke = GestureDescription.StrokeDescription(path, 0L, safeDuration, true)
+            val holdPath = Path().apply {
+                moveTo(endX, endY)
+                lineTo(endX, endY)
+            }
+            val holdStroke = dragStroke.continueStroke(holdPath, 0L, 50L, false)
+            builder.addStroke(dragStroke)
+            // Schedule final hold separately after drag completes for API 26+ reliability
+            return try {
+                dispatchGesture(
+                    builder.build(),
+                    object : GestureResultCallback() {
+                        override fun onCompleted(gestureDescription: GestureDescription?) {
+                            val holdGesture = GestureDescription.Builder().addStroke(holdStroke).build()
+                            val okHold = dispatchGesture(
+                                holdGesture,
+                                object : GestureResultCallback() {
+                                    override fun onCompleted(gd: GestureDescription?) = onComplete(true)
+                                    override fun onCancelled(gd: GestureDescription?) = onComplete(false)
+                                },
+                                null,
+                            )
+                            if (!okHold) onComplete(false)
+                        }
+
+                        override fun onCancelled(gestureDescription: GestureDescription?) {
+                            onComplete(false)
+                        }
+                    },
+                    null,
+                )
+            } catch (_: Exception) {
+                onComplete(false)
+                false
+            }
+        }
         val stroke = GestureDescription.StrokeDescription(path, 0L, safeDuration)
-        val gesture = GestureDescription.Builder()
-            .addStroke(stroke)
-            .build()
+        val gesture = builder.addStroke(stroke).build()
 
         return try {
             dispatchGesture(
