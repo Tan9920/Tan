@@ -600,7 +600,7 @@ private fun ForegroundGuardCard(
                     modifier = Modifier.height(48.dp),
                 ) {
                     Text(
-                        text = "Dùng gói vừa mở",
+                        text = "Gói gần đây",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
